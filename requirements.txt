@@ -1,0 +1,11 @@
+# Versions as installed in the reference venv (~/VENV/AI), plus cobra.
+numpy==2.4.6
+scipy==1.18.0
+pandas==2.3.3  # cobra 0.32 needs pandas < 3
+scikit-learn==1.9.0
+lightgbm==4.7.0
+matplotlib==3.11.0
+PyYAML==6.0.3
+pytest==9.1.1
+torch==2.13.0
+cobra

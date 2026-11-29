@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>MycoMech pilot report</title>
+<style>
+@page { size: A4; margin: 15mm 16mm 16mm 16mm; }
+body { font-family: "DejaVu Serif", "Liberation Serif", Georgia, serif; font-size: 9.6pt; line-height: 1.38;
+        color: #0b0b0b; background: #fff; margin: 0; }
+h1 { font-family: "DejaVu Sans", sans-serif; font-size: 15pt; margin: 0 0 2pt; line-height: 1.2; }
+.sub { font-family: "DejaVu Sans", sans-serif; font-size: 10.5pt; color: #52514e; margin: 0 0 6pt; }
+.meta { font-family: "DejaVu Sans", sans-serif; font-size: 8pt; color: #52514e; margin-bottom: 8pt; }
+h2 { font-family: "DejaVu Sans", sans-serif; font-size: 11pt; margin: 11pt 0 3pt; break-after: avoid; }
+h3 { font-family: "DejaVu Sans", sans-serif; font-size: 9.6pt; margin: 8pt 0 2pt; break-after: avoid; }
+.keep { break-inside: avoid; }
+p { margin: 0 0 5pt; text-align: justify; hyphens: auto; }
+.summary { background: #f6f5f1; border-left: 3px solid #2a78d6; padding: 6pt 9pt; margin: 4pt 0 8pt; }
+figure { margin: 6pt 0 8pt; break-inside: avoid; }
+figure img { width: 100%; }
+figure.half img { width: 58%; display: block; margin: 0 auto; }
+figcaption { font-family: "DejaVu Sans", sans-serif; font-size: 7.8pt; color: #52514e; margin-top: 2pt; }
+table { border-collapse: collapse; width: 100%; font-family: "DejaVu Sans", sans-serif; font-size: 7.6pt;
+         margin: 4pt 0 6pt; break-inside: avoid; }
+th { text-align: left; border-bottom: 1px solid #898781; padding: 2pt 4pt; font-weight: bold; }
+td { border-bottom: 1px solid #e1e0d9; padding: 2pt 4pt; vertical-align: top; }
+table.params { font-size: 6.8pt; }
+.caption { font-family: "DejaVu Sans", sans-serif; font-size: 7.8pt; color: #52514e; margin: 6pt 0 0; }
+code { font-size: 7.5pt; }
+ol.refs { font-size: 8pt; padding-left: 14pt; }
+.pb { break-before: page; }
+</style></head><body>
+
+<h1>MycoMech: early warning of C-variant takeover in continuous mycoprotein fermentation</h1>
+<div class="sub">A pilot study on an open, literature-grounded benchmark</div>
+<div class="meta">Nate Salehi · November 2026 · Pilot for the PhD project “Mechanism-aware deep learning for food fermentation”, Teesside University · Code and data generator: [GitHub link]</div>
+
+<div class="summary"><p><b>Summary.</b> Industrial campaign data are confidential, so I built an open simulator of 35-day continuous
+fermentation campaigns from published measurements on <i>Fusarium venenatum</i> A3/5. It produces hourly process data, twice-daily
+hyphal images, sparse and delayed proteomics, and proteome-constrained fluxes from a genome-scale model. On this benchmark, a causal
+transformer with gated cross-attention and a replicator-dynamics output head (MycoMech) predicted a spec violation by day 35 with
+AUROC 0.81 at day 14 and 0.86 at day 21. It beat the same network with a
+plain output head by +0.106 (95% CI +0.032 to +0.180) at day 14 and LightGBM on hand-crafted features by +0.188 (95% CI +0.084 to +0.284). The head
+recovered the hidden C-variant state without ever being trained on it, learned a pH effect close to the true one, and predicted the
+effect of a pH intervention. Proteomics and fluxes added little in this benchmark, and under a measurement shift LightGBM did better.
+All results hold under my simulator's assumptions; none of them are claims about plant data.</p></div>
+
+<h2>1. Problem</h2>
+<p>Quorn mycoprotein is grown in continuous culture for weeks. Over that time, highly branched colonial mutants (C-variants) take
+over the culture and spoil texture. In glucose-limited chemostats at pH 5.8 they appear after about 400 h, and constant low pH
+or pH oscillation delays them [4]. A loss-of-function mutation in the Rho-GAP gene <i>LRG1</i> causes the phenotype [6]. The project
+asks for a model that fuses imaging, proteomics and fermentation data, predicts final quality, detects C-variants, and finds early
+changes that matter. Three things make this hard: dependencies across a 30-day horizon, modalities sampled hours to days apart with
+laboratory delays, and the need for an answer a process engineer can interpret. Without access to campaign data, I wrote a simulator
+with these properties and used it to test a model design and, as importantly, an evaluation protocol.</p>
+
+<h2>2. Benchmark</h2>
+<p>Each campaign is a glucose-limited chemostat run for 35 days at a dilution rate D between 0.15 and 0.20 h<sup>−1</sup>, the
+production growth rate quoted in [7]. A C-variant lineage appears at a random time and its biomass fraction f follows replicator
+dynamics, d logit(f)/dt = s(t). The reference selection rate has a median of 0.018 h<sup>−1</sup>, inside the
+0.013–0.023 h<sup>−1</sup> measured for advantageous variants [2, 3], and gives a median 1% appearance time of about 430 h at pH 5.8.
+Control effects come from the same work: constant pH 4.5 delayed appearance by 312 h, which fixes s(4.5)/s(5.8) = 0.56, and
+oscillation between pH 4.8 and 6.6 delayed it by 144 h [4]. pH drops, nitrogen-source switches and oscillation regimes are assigned
+to campaigns at random. A campaign violates spec when f reaches 10%; 73% of training
+campaigns do so by day 35.</p>
+<table class=""><thead><tr><th>Modality</th><th>Sampling</th><th>Content</th><th>Nuisances</th></tr></thead><tbody><tr><td>Process sensors</td><td>hourly</td><td>biomass probe, OUR, CER, DO, pH, base addition, temperature, viscosity; plus 3 residual channels log(observed/GEM-expected) for O<sub>2</sub>, CO<sub>2</sub> and RQ</td><td>drift, calibration gain, dropouts, antifoam events</td></tr><tr><td>Images</td><td>every 12 h</td><td>64×64 microscopy-like frames, 10 hyphal objects; C-variants short and densely branched</td><td>blur and brightness per campaign, debris, C-like clumps</td></tr><tr><td>Proteomics</td><td>every 72 h, available 48 h later</td><td>183 proteins: Yeast-GEM genes in 11 pathway modules + 10 cell-wall-integrity proteins (LRG1, RHO1, PKC1, …)</td><td>batch effects, intensity-dependent missingness, a low-pH stress response that mimics the C signature</td></tr><tr><td>Fluxes</td><td>per proteomics sample</td><td>64 reaction fluxes + predicted qO<sub>2</sub>, qCO<sub>2</sub>, RQ</td><td>inherited from the proteome</td></tr></tbody></table>
+<p>The genome-scale model is Yeast-GEM 9.1.1 [12], the model family used in [8]; no public <i>F. venenatum</i> model exists. The
+C-variant's thicker, more branched wall is modelled as 1.5× glucan and chitin demand in the biomass reaction, which raises qO<sub>2</sub>
+by only about 1% at D = 0.18 h<sup>−1</sup>. Fluxes come from expression-weighted pFBA: growth fixed at D, glucose uptake minimised,
+then flux through each reaction costs 1/(GPR score of its enzymes), and the cell-wall demand scales with cell-wall enzyme abundance.
+I first scaled reaction bounds by expression, but proteomic noise made almost every sample infeasible, so I switched.</p>
+<p>Splits: 400 training, 60 validation and 150 test campaigns, plus five
+80-campaign sets: a process shift (D and pH outside the training range), a measurement shift (more blur and noise, more missing
+proteins), and three dynamics the model's head does not assume: two competing C lineages, frequency-dependent selection, and
+periodic adaptation of the wild type [1]. Appendix A lists every parameter as taken from a paper (L), derived from one (LD) or
+assumed (A).</p>
+
+<h2>3. Model and evaluation protocol</h2>
+<figure><img src="figures/fig_architecture.png"><figcaption><b>Figure 1.</b> MycoMech. Every token carries the time it became
+available; cross-attention masks keep each prediction causal, including the 48-hour proteomics delay.</figcaption></figure>
+<p>Process data become 6-hour patches (140 tokens over 35 days). Each layer applies causal self-attention, then gated cross-attention
+to image tokens and to omics tokens, one token per pathway module per sample for both proteome and fluxes. A token attends only to
+data that existed by the end of its patch, and a learned null token keeps every attention row defined before the first sample
+arrives. At each time k the head outputs the current logit of the C fraction ℓ<sub>k</sub>, a reference selection rate
+s<sub>k</sub> and an uncertainty σ<sub>k</sub>. The future follows the planned controls u(t), ℓ(t) = ℓ<sub>k</sub> + s<sub>k</sub>
+∫ exp(w·u) dt, with control weights w shared by all campaigns. The crossing of the 10% threshold gives the violation time, and the
+violation probability and final quality follow in closed form. Training uses only campaign-level labels (violation, violation time
+censored at day 35, final quality) plus two label-free terms: step-to-step consistency of ℓ and smoothness of s. The hidden C
+fraction is never used. The control weights and gates are scalars shared by every campaign; at the base learning rate they barely
+moved before early stopping, so they train 20× faster.</p>
+<p>The protocol treats each campaign as one patient. Splits are by campaign, normalisation uses training campaigns only, and
+predictions are read at days 7, 14, 21 and 28. I report means over three seeds, 95% bootstrap intervals over test campaigns and a
+paired bootstrap for model differences. A unit test changes all data after a cut-off and checks that predictions at the cut-off stay
+identical, for every backbone. With shuffled training and validation labels, test AUROC at day 21 averaged
+0.509 for MycoMech and 0.496 for LightGBM over five seeds.
+My first version of this check shuffled only the training labels and gave 0.59: early stopping on true validation labels was
+picking random predictors that happened to fit, so the check now shuffles both.</p>
+
+<h2>4. Results</h2>
+<div class="keep"><h3>4.1 Main comparison</h3>
+<table class=""><thead><tr><th>Model (192 training campaigns)</th><th>AUROC d14</th><th>AUROC d21 [95% CI]</th><th>Brier d21</th><th>Quality MAE d21 [95% CI]</th><th>Violation-time MAE d21 (days)</th><th>Lead time (days)</th><th>Detected</th></tr></thead><tbody><tr><td>MycoMech (mechanistic head)</td><td>0.807 ± 0.007</td><td>0.859 [0.798, 0.913]</td><td>0.139 ± 0.002</td><td>16.1 [13.7, 18.8]</td><td>2.9 ± 0.2</td><td>18.3</td><td>0.46</td></tr><tr><td>MycoMech, direct head</td><td>0.701 ± 0.015</td><td>0.823 [0.753, 0.886]</td><td>0.150 ± 0.010</td><td>17.6 [15.4, 19.9]</td><td>3.2 ± 0.1</td><td>4.1</td><td>0.44</td></tr><tr><td>Early-fusion transformer</td><td>0.673 ± 0.025</td><td>0.758 [0.677, 0.827]</td><td>0.172 ± 0.004</td><td>24.3 [21.5, 27.2]</td><td>4.9 ± 0.5</td><td>9.0</td><td>0.15</td></tr><tr><td>GRU, process only</td><td>0.682 ± 0.009</td><td>0.785 [0.705, 0.862]</td><td>0.167 ± 0.009</td><td>22.4 [19.8, 25.2]</td><td>4.0 ± 0.3</td><td>9.5</td><td>0.22</td></tr><tr><td>MLP, concatenated views</td><td>0.707 ± 0.018</td><td>0.682 [0.589, 0.759]</td><td>0.249 ± 0.006</td><td>24.2 [20.9, 27.5]</td><td>5.9 ± 0.1</td><td>-</td><td>-</td></tr><tr><td>LightGBM, hand-crafted</td><td>0.619 ± 0.000</td><td>0.729 [0.646, 0.801]</td><td>0.246 ± 0.000</td><td>18.5 [16.1, 21.0]</td><td>2.9 ± 0.0</td><td>-</td><td>-</td></tr><tr><td>LightGBM, controls only</td><td>0.616 ± 0.000</td><td>0.616 [0.507, 0.712]</td><td>0.213 ± 0.000</td><td>30.6 [27.5, 33.7]</td><td>3.7 ± 0.0</td><td>-</td><td>-</td></tr><tr><td>Constant</td><td>0.500 ± 0.000</td><td>0.500 [0.500, 0.500]</td><td>0.196 ± 0.000</td><td>35.0 [32.6, 37.4]</td><td>3.4 ± 0.0</td><td>-</td><td>-</td></tr></tbody></table></div>
+<p class="caption"><b>Table 1.</b> Test set (150 campaigns). Seeds change only the initialisation, so deterministic LightGBM shows a
+seed spread of 0; compare models with the bootstrap intervals. Lead time: median warning before violation at a threshold that gives
+10% false alarms on validation campaigns; it needs a prediction at every time step, so it is not reported for the per-cut-off
+baselines.</p>
+<p>MycoMech led at every cut-off from day 7. The paired differences against the direct head were +0.106 (95% CI +0.032 to +0.180) at
+day 14 and +0.036 (95% CI +0.002 to +0.070) at day 21; against the process-only GRU, +0.125 (95% CI +0.050 to +0.205) and
++0.074 (95% CI +0.021 to +0.126); against LightGBM, +0.188 (95% CI +0.084 to +0.284) and +0.130 (95% CI +0.075 to +0.193). At day 7 MycoMech reached
+0.76 against 0.62 for LightGBM on the control programme alone,
+probably because its head integrates the planned controls explicitly. At 10% false alarms it warned for 46% of
+violating campaigns, a median 18.3 days ahead; the direct head warned for 44%, a median 4.1 days
+ahead.</p>
+
+<div class="keep"><h3>4.2 Data efficiency</h3>
+<figure><img src="figures/fig_data_efficiency.png"><figcaption><b>Figure 2.</b> Test AUROC and final-quality error at day 21 against
+the number of training campaigns (mean ± sd over three seeds; training subsets are nested).</figcaption></figure></div>
+<p>With 24 training campaigns MycoMech reached AUROC 0.747; the best other model,
+MLP, concatenated views, reached 0.706. MycoMech stopped improving after 96 campaigns
+(0.861 vs 0.859 at 192), while the direct head was still gaining. The
+structure in the head appears to substitute for data, which is the regime that matters for a handful of plant campaigns a year.</p>
+
+<div class="keep"><h3>4.3 What each input contributes</h3>
+<table class=""><thead><tr><th>MycoMech variant (192 campaigns)</th><th>ΔAUROC d14</th><th>ΔAUROC d21</th><th>ΔQuality MAE d21</th></tr></thead><tbody><tr><td>without images</td><td>-0.045</td><td>-0.067</td><td>+7.9</td></tr><tr><td>without proteomics</td><td>-0.027</td><td>-0.011</td><td>+0.1</td></tr><tr><td>without fluxes</td><td>+0.005</td><td>-0.010</td><td>+0.1</td></tr><tr><td>without GEM residual channels</td><td>-0.021</td><td>-0.013</td><td>+0.3</td></tr><tr><td>proteome as one flat token</td><td>-0.009</td><td>-0.004</td><td>+0.4</td></tr><tr><td>without consistency loss</td><td>-0.022</td><td>-0.016</td><td>-0.2</td></tr></tbody></table></div>
+<p class="caption"><b>Table 2.</b> Change against the full model, mean over three seeds. Seed spread of the full model is about 0.007
+(d14) and 0.003 (d21).</p>
+<p>Images carried most of the signal: without them AUROC fell by 0.067 at day 21 and quality error rose by
+7.9 points. Removing proteomics, fluxes, the GEM residual channels or the consistency loss changed AUROC by
+0.03 or less. Hiding the proteome at test time left AUROC at 0.863. Two simulator choices
+explain this. The C-variant proteome signature is diluted by its biomass fraction, which is below 1% for most of the useful warning
+window, and low pH raises the same cell-wall-integrity proteins. In this benchmark, then, the gain comes from the mechanistic head and
+from images, not from the metabolic model. Whether real proteomics shows an earlier or stronger signature is a question for real
+data, and I did not retune the assumed parameters to make it look useful.</p>
+
+<div class="keep"><h3>4.4 Interpretability against ground truth</h3>
+<figure><img src="figures/fig_interpretability.png"><figcaption><b>Figure 3.</b> (a) Predicted logit of the C fraction at day 21
+against the hidden truth for test campaigns where the variant had emerged. (b) Learned control effects on the selection rate against
+the simulator's values. (c) Change in the violation logit when one module is hidden.</figcaption></figure></div>
+<p>The head's ℓ tracked the hidden C-fraction logit with Spearman 0.78 across 147 test campaigns,
+and its predicted selection rate over the following week tracked the true rate with Spearman 0.57. It saturates
+once f passes about 30%, where the threshold has already been crossed and the loss no longer cares. The learned control effects
+(log scale, per unit input) were pH 0.27 against a true 0.34, oscillation -0.32 against
+-0.29, dilution rate 0.11 against 0.10, and nitrogen switch -0.21 against -0.36,
+which is the one it underestimated. The most influential proteome module was cell wall integrity, the module
+that carries the LRG1 signature, but hiding any single module moved AUROC by less than 0.01.</p>
+
+<div class="keep"><h3>4.5 Intervention: lowering pH on day 10</h3>
+<figure class="half"><img src="figures/fig_counterfactual.png"><figcaption><b>Figure 4.</b> For 82 test campaigns that
+violated and had no earlier intervention, the simulator was rerun with identical random draws and pH 4.5 from day 10. The model
+changed only the planned controls and predicted from data up to day 10.</figcaption></figure></div>
+<p>The true mean delay of violation was 6.3 days (33 of 82 campaigns no longer violated
+by day 35). MycoMech predicted 5.1 days, with Spearman 0.51 against the true per-campaign delay
+and a mean absolute error of 2.5 days where the delay was observed. The direct head cannot answer the
+question: its day-10 prediction does not depend on the future plan, so its predicted effect is 0.
+One caveat matters for plant data. Interventions here are randomised, so their effect is identifiable; in a plant, operators
+intervene when they already suspect a problem, and that confounding would bias a naive estimate.</p>
+
+<div class="keep"><h3>4.6 Robustness</h3>
+<table class=""><thead><tr><th>Model, AUROC d21</th><th>Test</th><th>Process shift</th><th>Measurement shift</th><th>Two lineages</th><th>Frequency-dependent</th><th>Periodic selection</th></tr></thead><tbody><tr><td>MycoMech (mechanistic head)</td><td>0.859</td><td>0.818</td><td>0.782</td><td>0.884</td><td>0.797</td><td>0.937</td></tr><tr><td>MycoMech, direct head</td><td>0.823</td><td>0.835</td><td>0.758</td><td>0.872</td><td>0.768</td><td>0.924</td></tr><tr><td>Early-fusion transformer</td><td>0.758</td><td>0.775</td><td>0.790</td><td>0.748</td><td>0.732</td><td>0.855</td></tr><tr><td>GRU, process only</td><td>0.785</td><td>0.684</td><td>0.753</td><td>0.772</td><td>0.720</td><td>0.776</td></tr><tr><td>LightGBM, hand-crafted</td><td>0.729</td><td>0.829</td><td>0.839</td><td>0.836</td><td>0.789</td><td>0.899</td></tr></tbody></table></div>
+<p class="caption"><b>Table 3.</b> Mean over three seeds. Splits differ in difficulty, so compare models within a column.</p>
+<p>MycoMech held up under the three dynamics its head does not assume (0.80–0.94),
+which matters because the head and the simulator share the replicator form. It did not win everywhere. Under the measurement shift
+LightGBM scored 0.84 against 0.78, probably because MycoMech leans on an image
+encoder trained on clean images. Under the process shift the direct head scored 0.84 against
+0.82, possibly because the learned control effects do not extrapolate well outside the training range.</p>
+
+<h2>5. Limitations</h2>
+<p>Everything here is measured on my simulator. The head and the simulator share the replicator form; the misspecified test sets
+reduce this circularity but do not remove it. The assumed parameters set the difficulty, the size of the proteome signature in
+particular. I tuned two of them (the selection-rate median and the 10% threshold) once, to match the 400-hour appearance time and give
+a balanced benchmark, before training any model. Yeast-GEM stands in for a fungal model, and the wall-composition change of the
+C-variant is an assumption. Each training size uses one fixed subset of campaigns, and the 150-campaign test set gives intervals about
+±0.05 wide.</p>
+
+<h2>6. What I would do with real data</h2>
+<p>The protocol transfers unchanged: campaign-level splits, availability masks with real laboratory delays, fixed cut-off days and
+paired comparisons. The first step would be to replace the simulator with non-sensitive campaign data and check which conclusions
+survive, starting with whether proteomics or fluxes help at all. Second, a draft <i>F. venenatum</i> genome-scale model built from
+its genome by homology to Fusarium drafts, so that condition-specific fluxes can be tested as a separate view, as in
+[8, 9, 10]. Third, an image encoder pretrained on real hyphal micrographs. Fourth, intervention effects estimated with methods that
+account for why operators intervened. A targeted assay for the <i>LRG1</i> mutation [6], if one can be run on stored samples, would
+give a direct measurement of the latent state that MycoMech currently has to infer, and a way to check its ℓ against reality.</p>
+
+<h2>References</h2>
+<ol class="refs">
+<li>Wiebe MG, Robson GD, Cunliffe B, Oliver SG, Trinci APJ (1993) Periodic selection in long-term continuous-flow cultures of the filamentous fungus <i>Fusarium graminearum</i>. Microbiology 139:2811–2817.</li>
+<li>Wiebe MG, Robson GD, Oliver SG, Trinci APJ (1994) Use of a series of chemostat cultures to isolate ‘improved’ variants of the Quorn mycoprotein fungus. Microbiology 140:3015–3021.</li>
+<li>Wiebe MG, Robson GD, Oliver SG, Trinci APJ (1994) Evolution of <i>F. graminearum</i> A3/5 grown in a glucose-limited chemostat culture at a slow dilution rate. Microbiology 140:3023–3029.</li>
+<li>Wiebe MG, Robson GD, Oliver SG, Trinci APJ (1996) pH oscillations and constant low pH delay the appearance of highly branched (colonial) mutants in chemostat cultures of the Quorn myco-protein fungus. Biotechnol Bioeng 51:61–68.</li>
+<li>Wiebe MG, Robson GD, Cunliffe B, Trinci APJ, Oliver SG (1992) Nutrient-dependent selection of morphological mutants of <i>F. graminearum</i> A3/5 isolated from long-term continuous flow cultures. Biotechnol Bioeng 40:1181–1189.</li>
+<li>Connell J et al. (2025) Mutation of the LRG1 Rho-GAP gene is responsible for the hyper branching C-variant phenotype in the Quorn mycoprotein fungus <i>Fusarium venenatum</i> A3/5. Fungal Biol Biotechnol 12:3.</li>
+<li>Banks M, Taylor M, Guo M (2024) High throughput parameter estimation and uncertainty analysis applied to the production of mycoprotein from synthetic lignocellulosic hydrolysates. Curr Res Food Sci 9:100908.</li>
+<li>Culley C, Vijayakumar S, Zampieri G, Angione C (2020) A mechanism-aware and multiomic machine-learning pipeline characterizes yeast cell growth. PNAS 117:18869–18879.</li>
+<li>Magazzù G, Zampieri G, Angione C (2021) Multimodal regularized linear models with flux balance analysis for mechanistic integration of omics data. Bioinformatics 37:3546–3552.</li>
+<li>Eftekhari N et al. (2026) Fusing imaging and metabolic modeling via multimodal deep learning in ovarian cancer. Cell Syst 17:101594.</li>
+<li>Occhipinti A, Verma S, Doan LMT, Angione C (2024) Mechanism-aware and multimodal AI: beyond model-agnostic interpretation. Trends Cell Biol 34:85–89.</li>
+<li>Zhang C et al. (2024) Yeast9: a consensus genome-scale metabolic model for <i>S. cerevisiae</i> curated by the community. Mol Syst Biol 20:1134–1150.</li>
+</ol>
+
+<h2>Reproduction</h2>
+<p>From a clean checkout: <code>pip install -r requirements.txt</code>, then <code>scripts/00_fetch_gem.py</code> (Yeast-GEM 9.1.1,
+GEM tables), <code>01_simulate.py</code>, <code>02_fluxes.py</code>, <code>03_image_encoder.py</code>,
+<code>05_experiments.py</code> (all 124 training runs), <code>06_analysis.py</code> and
+<code>07_report.py</code>. Unit tests: <code>python -m pytest</code>. Each training run takes about 10 s on a laptop RTX 5060;
+the flux step takes about 16 min on 28 CPU cores.</p>
+<h2 class="pb">Appendix A. Simulator parameters</h2>
+<p>Generated from <code>src/mycomech/params.py</code>. Tags: L taken from a paper, LD derived from one by the stated calculation,
+A assumed. Source keys: WIEBE1992 = [5], WIEBE1993 = [1], WIEBE1994A = [2], WIEBE1994B = [3], WIEBE1996 = [4], LRG1_2025 = [6],
+BANKS2024 and MOORE2000 = [7].</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Value</th><th>Unit</th><th>Tag</th><th>Source</th><th>Note</th></tr></thead><tbody><tr><td><code>HOURS</code></td><td>840</td><td>h</td><td>A</td><td></td><td>35-day campaign, hourly grid</td></tr><tr><td><code>DILUTION_RANGE</code></td><td>0.15, 0.2</td><td>1/h</td><td>L</td><td>MOORE2000</td><td>Production growth rate = D at steady state</td></tr><tr><td><code>PH_SETPOINT_RANGE</code></td><td>5.6, 6.2</td><td>-</td><td>A</td><td>WIEBE1996</td><td>Around the pH 5.8 reference condition</td></tr><tr><td><code>S_IN_RANGE</code></td><td>18.0, 22.0</td><td>g/L</td><td>A</td><td></td><td>Feed glucose</td></tr><tr><td><code>KS_GLUCOSE</code></td><td>0.0054</td><td>g/L</td><td>L</td><td>BANKS2024</td><td>Chemostat Ks reported by Wiebe et al. 1992, quoted in Banks 2024</td></tr><tr><td><code>MU_MAX</code></td><td>0.28</td><td>1/h</td><td>A</td><td></td><td>Only sets residual glucose; must exceed max D</td></tr><tr><td><code>YIELD_XS</code></td><td>0.5</td><td>gDW/g</td><td>A</td><td></td><td>Biomass yield on glucose</td></tr><tr><td><code>S0_MEDIAN</code></td><td>0.018</td><td>1/h</td><td>LD</td><td>WIEBE1996</td><td>Tuned so median 1% appearance at pH ~5.8 is ~430 h (ca. 400 h in WIEBE1996); inside measured s of 0.013-0.023 /h (WIEBE1994A/B)</td></tr><tr><td><code>S0_CV</code></td><td>0.25</td><td>-</td><td>A</td><td></td><td>Campaign-to-campaign spread of s0</td></tr><tr><td><code>F0_LOG10_RANGE</code></td><td>-6.0, -4.0</td><td>log10 fraction</td><td>A</td><td></td><td>Fraction at establishment</td></tr><tr><td><code>TAU_MEAN</code></td><td>60.0</td><td>h</td><td>A</td><td></td><td>Mean establishment time (exponential)</td></tr><tr><td><code>APPEARANCE_REF</code></td><td>400.0</td><td>h</td><td>L</td><td>WIEBE1996</td><td>Colonial mutants appear after ca. 400 h at pH 5.8</td></tr><tr><td><code>PH_SLOPE</code></td><td>0.34</td><td>1/pH unit</td><td>LD</td><td>WIEBE1996</td><td>+312 h delay at pH 4.5 vs 5.8 gives s(4.5)/s(5.8) = 400/712 = 0.56; (1-0.56)/1.3</td></tr><tr><td><code>PH_REF</code></td><td>5.8</td><td>-</td><td>L</td><td>WIEBE1996</td><td></td></tr><tr><td><code>OSC_FACTOR</code></td><td>0.75</td><td>-</td><td>LD</td><td>WIEBE1996</td><td>+144 h delay under 4.8/6.6 oscillation: 400/544 = 0.735</td></tr><tr><td><code>OSC_PERIOD</code></td><td>120.0</td><td>h</td><td>L</td><td>WIEBE1996</td><td>Switch between pH 4.8 and 6.6 every 120 h</td></tr><tr><td><code>D_SLOPE</code></td><td>4.0</td><td>1/(1/h)</td><td>A</td><td>WIEBE1994B</td><td>Direction only from literature (selection depends on D); size assumed</td></tr><tr><td><code>N_SWITCH_FACTOR</code></td><td>0.7</td><td>-</td><td>A</td><td>WIEBE1992</td><td>Selection depends on limiting nutrient; size assumed</td></tr><tr><td><code>S_NOISE</code></td><td>0.002</td><td>1/h</td><td>A</td><td></td><td>OU noise on s, 48 h correlation time</td></tr><tr><td><code>VIOLATION_THRESHOLD</code></td><td>0.1</td><td>fraction</td><td>A</td><td></td><td>C-variant biomass fraction that breaks spec; about 70% of campaigns violate by day 35</td></tr><tr><td><code>PERIODIC_SELECTION_INTERVAL</code></td><td>124.0</td><td>h</td><td>L</td><td>WIEBE1996</td><td>Interval between adaptive peaks at constant pH 5.8</td></tr><tr><td><code>P_PH_DROP</code></td><td>0.5</td><td>-</td><td>A</td><td></td><td></td></tr><tr><td><code>PH_DROP_RANGE</code></td><td>4.5, 5.0</td><td>-</td><td>LD</td><td>WIEBE1996</td><td>Low-pH regime studied by Wiebe et al.</td></tr><tr><td><code>P_N_SWITCH</code></td><td>0.35</td><td>-</td><td>A</td><td></td><td></td></tr><tr><td><code>P_OSCILLATION</code></td><td>0.15</td><td>-</td><td>A</td><td></td><td></td></tr><tr><td><code>INTERVENTION_DAY_RANGE</code></td><td>5.0, 20.0</td><td>day</td><td>A</td><td></td><td></td></tr><tr><td><code>IMAGE_EVERY</code></td><td>12</td><td>h</td><td>A</td><td></td><td></td></tr><tr><td><code>IMAGE_OBJECTS</code></td><td>10</td><td>objects/image</td><td>A</td><td></td><td></td></tr><tr><td><code>C_COUNT_RATIO</code></td><td>3.0</td><td>-</td><td>A</td><td></td><td>C hyphal units are shorter, so more objects per unit biomass</td></tr><tr><td><code>PROTEOME_EVERY</code></td><td>72</td><td>h</td><td>A</td><td></td><td></td></tr><tr><td><code>PROTEOME_LAG</code></td><td>48</td><td>h</td><td>A</td><td></td><td>Time from sampling to data availability</td></tr><tr><td><code>PROTEOME_NOISE</code></td><td>0.25</td><td>log2</td><td>A</td><td></td><td></td></tr><tr><td><code>LRG1_LOG2FC</code></td><td>-3.0</td><td>log2</td><td>A</td><td>LRG1_2025</td><td>Loss-of-function allele; assumed transcript/protein loss</td></tr><tr><td><code>CWI_LOG2FC</code></td><td>1.0</td><td>log2</td><td>A</td><td>LRG1_2025</td><td>Rho1 hyperactivation assumed to raise cell-wall-integrity proteins</td></tr><tr><td><code>CELL_WALL_BIOMASS_FACTOR</code></td><td>1.5</td><td>-</td><td>A</td><td></td><td>C-variant glucan/chitin content in the GEM biomass reaction</td></tr><tr><td><code>QUALITY_EXPONENT</code></td><td>1.5</td><td>-</td><td>A</td><td></td><td>Q = 100 (1 - mean f over days 28-35)^k</td></tr></tbody></table>
+
+</body></html>
